@@ -1,0 +1,192 @@
+{
+  "name": "Past Light — SEC Form 4 Insider Cluster Buy & Form 144 Alert",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8,
+              "triggerAtMinute": 15
+            }
+          ]
+        }
+      },
+      "id": "pl-insider-schedule",
+      "name": "Daily Insider Signal Check",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/acts/zhengheee~sec-form4-144-insider-diff/run-sync-get-dataset-items",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.APIFY_API_TOKEN }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"streams\": [\"FORM_4\", \"FORM_144\"],\n  \"daysBack\": 2,\n  \"tradeDirection\": \"ALL\",\n  \"openMarketOnly\": true,\n  \"exclude10b5_1\": true,\n  \"minValueUsd\": 50000,\n  \"maxItems\": 30\n}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "pl-insider-apify",
+      "name": "Run Apify SEC Form 4 & 144 Monitor",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "signal-priority-is-high",
+              "leftValue": "={{ $json.signal_priority }}",
+              "rightValue": "HIGH",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "pl-insider-if",
+      "name": "High Priority Insider Signal?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        740,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const r = $json;\nconst fmtUsd = (v) => (typeof v === 'number' ? `$${v.toLocaleString('en-US')}` : 'n/a');\nconst tk = r.ticker ? `$${r.ticker}` : r.issuer_cik || '';\nconst tags = Array.isArray(r.signal_tags) ? r.signal_tags.join(', ') : '';\nconst lines = [\n  `[${r.source_stream || 'SEC'}] [${r.transaction_direction || ''}] [${r.signal_priority || 'HIGH'}] ${tk} — ${r.issuer_name || ''}`,\n  `Insider: ${r.insider_name || ''} (${r.insider_role || ''}) | Filed: ${r.filed_date || ''} | Trade: ${r.transaction_date || 'n/a'}`,\n  `Size: ${typeof r.shares === 'number' ? r.shares.toLocaleString('en-US') : 'n/a'} shares @ ${r.price_per_share_usd ?? 'n/a'} = ${fmtUsd(r.total_value_usd)}`,\n  r.cluster_insider_count >= 2 ? `Cluster Buy: ${r.cluster_insider_count} insiders totaling ${fmtUsd(r.cluster_total_usd)}` : `10b5-1 Plan: ${r.is_10b5_1_plan ? 'YES' : 'NO'}${r.broker_or_exchange ? ` | Broker: ${r.broker_or_exchange}` : ''}`,\n  `Signals: ${tags}`,\n  `SHA-256: ${r.snapshot_sha256 || ''}`,\n  `SEC Filing: ${r.filing_index_url || r.primary_xml_url || ''}`\n];\nreturn {\n  json: {\n    accession_number: r.accession_number,\n    source_stream: r.source_stream,\n    transaction_direction: r.transaction_direction,\n    signal_priority: r.signal_priority,\n    ticker: r.ticker,\n    issuer_name: r.issuer_name,\n    insider_name: r.insider_name,\n    insider_role: r.insider_role,\n    shares: r.shares,\n    price_per_share_usd: r.price_per_share_usd,\n    total_value_usd: r.total_value_usd,\n    is_10b5_1_plan: Boolean(r.is_10b5_1_plan),\n    cluster_insider_count: r.cluster_insider_count || 0,\n    cluster_total_usd: r.cluster_total_usd || 0,\n    signal_tags: r.signal_tags || [],\n    snapshot_sha256: r.snapshot_sha256,\n    filing_index_url: r.filing_index_url,\n    alert_text: lines.join('\\n')\n  }\n};"
+      },
+      "id": "pl-insider-format",
+      "name": "Format Insider Signal Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        980,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.ALERT_WEBHOOK_URL }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $json.alert_text, accession_number: $json.accession_number, source_stream: $json.source_stream, transaction_direction: $json.transaction_direction, signal_priority: $json.signal_priority, ticker: $json.ticker, issuer_name: $json.issuer_name, insider_name: $json.insider_name, insider_role: $json.insider_role, shares: $json.shares, price_per_share_usd: $json.price_per_share_usd, total_value_usd: $json.total_value_usd, is_10b5_1_plan: $json.is_10b5_1_plan, cluster_insider_count: $json.cluster_insider_count, cluster_total_usd: $json.cluster_total_usd, signal_tags: $json.signal_tags, snapshot_sha256: $json.snapshot_sha256, filing_index_url: $json.filing_index_url }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "pl-insider-webhook",
+      "name": "Push Slack / Webhook Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1220,
+        240
+      ]
+    }
+  ],
+  "connections": {
+    "Daily Insider Signal Check": {
+      "main": [
+        [
+          {
+            "node": "Run Apify SEC Form 4 & 144 Monitor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Apify SEC Form 4 & 144 Monitor": {
+      "main": [
+        [
+          {
+            "node": "High Priority Insider Signal?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "High Priority Insider Signal?": {
+      "main": [
+        [
+          {
+            "node": "Format Insider Signal Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Format Insider Signal Alert": {
+      "main": [
+        [
+          {
+            "node": "Push Slack / Webhook Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+INSIDER_BRIEF.md
+*.tmp

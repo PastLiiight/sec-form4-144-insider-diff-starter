@@ -1,0 +1,35 @@
+name: Daily SEC Form 4 & 144 Insider Snapshot
+
+on:
+  schedule:
+    - cron: "15 8 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-sec-insider-snapshot
+  cancel-in-progress: false
+
+jobs:
+  update-index:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Refresh LIVE-INSIDER-SIGNALS.md
+        run: python -B update_index.py --output LIVE-INSIDER-SIGNALS.md
+      - name: Commit snapshot changes if modified
+        run: |
+          git config user.name "PastLiiight"
+          git config user.email "249278322+PastLiiight@users.noreply.github.com"
+          if [ -n "$(git status --porcelain LIVE-INSIDER-SIGNALS.md)" ]; then
+            git add LIVE-INSIDER-SIGNALS.md
+            git commit -m "chore: update LIVE-INSIDER-SIGNALS.md"
+            git push origin HEAD:main
+          else
+            echo "No SEC insider snapshot changes detected."
+          fi
